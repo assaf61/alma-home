@@ -648,3 +648,7 @@ img, audio, video, iframe, svg { max-width: 100%; }
 .gig-foot { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 4px; }
 .gig-foot .hint { margin-top: 0; }
 .sec-gigs details > summary { cursor: pointer; color: var(--acc-d); font-size: .9rem; padding: 8px 0; }
+
+/* ---------- 08/11/2026: חלון "חוטים" (?view=capture) - אותו לוכד, בלי שאר הלשוניות ---------- */
+.capture-only .bottom-nav { display: none; }
+@media (min-width: 900px) { body.capture-only { padding-right: 0; } }

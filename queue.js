@@ -1,6 +1,7 @@
 // Minimal IndexedDB KV (trimmed from threads-intake/queue.js).
 // auth.js caches the Graph token via kvSet. 01/11/2026: incoming Android shares
-// (image/audio) wait in their own DB below; no capture queue in this app.
+// (image/audio/video) wait in their own DB below. 08/11/2026: the capture queue
+// (from threads-intake) lives here too, in a third DB - the one collector.
 
 const DB_NAME = "alma-home";
 const DB_VER = 1;
@@ -63,3 +64,37 @@ export async function takeShares() {
     t.onerror = () => { db.close(); reject(t.error); };
   });
 }
+
+// --- the capture queue (08/11/2026, carried over from threads-intake) ---------------
+// "שגר" writes the capture here FIRST, so it never fails offline or signed out; the
+// drain in capture.js uploads it and removes it only after Graph confirms. Its own DB,
+// for the same reason the shares have one: no version bump of "alma-home".
+// item: { fileName, content, contentType?, media: [{ name, type, blob }], createdAt, attempts }
+function openQueueDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("alma-home-queue", 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("queue")) db.createObjectStore("queue", { keyPath: "id", autoIncrement: true });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function queueOp(mode, fn) {
+  const db = await openQueueDb();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction("queue", mode);
+    const r = fn(t.objectStore("queue"));
+    t.oncomplete = () => { db.close(); resolve(r && "result" in r ? r.result : undefined); };
+    t.onerror = () => { db.close(); reject(t.error); };
+  });
+}
+
+export function addCapture(item) {
+  return queueOp("readwrite", (s) => s.add({ ...item, createdAt: Date.now(), attempts: 0 }));
+}
+export function listQueue() { return queueOp("readonly", (s) => s.getAll()); }
+export function queueCount() { return queueOp("readonly", (s) => s.count()); }
+export function removeQueued(id) { return queueOp("readwrite", (s) => s.delete(id)); }

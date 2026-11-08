@@ -5,7 +5,7 @@
 import { initAuth, account, signIn, getToken, configured } from "./auth.js";
 import { renderBrief, renderMachineMetrics, loadBriefData, loadSampleData } from "./brief.js";
 import { loadThreads, loadThreadsDemo } from "./threads.js";
-import { loadCapture, loadCaptureDemo } from "./capture.js";
+import { loadCapture, loadCaptureDemo, drainQueue } from "./capture.js";
 import { loadQuestions, loadQuestionsDemo, countOpenQuestions, listOpenQuestions } from "./questions.js";
 import { loadActions, loadActionsDemo, countWaitingActions, listWaitingActions } from "./actions.js";
 import { loadEngineBoard, loadEngineBoardDemo, loadEyesPass, loadEyesPassDemo, loadLoom, loadLoomDemo } from "./engine.js";
@@ -28,6 +28,11 @@ const pages = {
 };
 
 const HS = { questions: "שאלות פתוחות", actions: "ממתין לך", threads: "חוטים" };
+
+// 08/11/2026 (אסף: "מערכת אחת עם שני חלונות, שזה אותו הדבר בדיוק"): החלון "חוטים" הוא
+// האפליקציה הזו עצמה, נפתחת עם ?view=capture (קיצור במניפסט, ו-threads.alma01.com מעביר
+// לכאן) ומציגה רק את מסך הלכידה. אין לוכד שני: תיקון בלוכד מגיע לשני החלונות יחד.
+const CAPTURE_ONLY = new URLSearchParams(location.search).get("view") === "capture";
 const BRIEF_SEEN_KEY = "alma-brief-seen";
 
 function mk(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
@@ -425,6 +430,7 @@ async function renderEngine() {
 
 async function route() {
   let r = (location.hash || "#home").replace("#", "");
+  if (CAPTURE_ONLY) r = "capture";
   if (r === "questions") { r = "answer"; history.replaceState(null, "", "#answer"); }   // שלב 2 (§6.7): הפניה
   if (r === "brief") { showPage("home"); await renderBriefPage(); refreshCounts(); return; }
   const known = pages[r] ? r : "home";
@@ -444,9 +450,10 @@ async function route() {
 // Refresh counts when the app returns to the foreground and on a slow interval.
 // Re-render only the home page (never a page with a form being filled).
 function onForeground() {
+  drainQueue();   // 08/11: captures waiting in the phone queue leave as soon as possible
   refreshCounts();
   const r = (location.hash || "#home").replace("#", "");
-  if (r === "home" || r === "") renderHome();
+  if (!CAPTURE_ONLY && (r === "home" || r === "")) renderHome();
 }
 
 async function main() {
@@ -485,8 +492,16 @@ async function main() {
     }
   } catch { /* share is best-effort - never block boot */ }
 
+  if (CAPTURE_ONLY) {
+    document.body.classList.add("capture-only");
+    document.title = "חוטים";
+    const t = document.querySelector(".strip .title"); if (t) t.textContent = "חוטים";
+  }
+
   await initAuth();
   setAuthChip();
+  drainQueue();
+  window.addEventListener("online", () => drainQueue());
 
   document.getElementById("chip-auth").addEventListener("click", () => { if (!account()) signIn(); });
   document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => { location.hash = "#" + b.dataset.route; }));

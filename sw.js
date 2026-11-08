@@ -4,7 +4,8 @@
 // live per session and rendered in memory. A shared image/audio waits in
 // IndexedDB only until the capture tab takes it into the open envelope.
 
-const CACHE = "ah-shell-v55"; // 05/11/2026: engine.js drops the unused machine-reach block
+const CACHE = "ah-shell-v56"; // 08/11/2026: one collector - the phone queue, video and paste; the "חוטים" window
+// v55 (05/11/2026): engine.js drops the unused machine-reach block
 // v54 (01/11/2026): share_target is POST with files - images and audio join the open envelope
 // v53 (25/10/2026): valid_on at display time, past events, demo loads once with phase-1 fields
 // v52 (25/10/2026): "הוכן לך" gets a reply line and "כן, להפעיל"; partial-refresh label
@@ -71,7 +72,7 @@ async function handleShare(request) {
       title: form.get("title") || "",
       text: form.get("text") || "",
       url: form.get("url") || "",
-      // every shared image/audio becomes a part of the same open envelope (capture.js)
+      // every shared image/audio/video becomes a part of the same open envelope (capture.js)
       files: form.getAll("media").filter((f) => f && f.size).map((f) => ({ blob: f, type: f.type, name: f.name })),
     });
   } catch { /* a share that can't be read still lands on the capture tab */ }

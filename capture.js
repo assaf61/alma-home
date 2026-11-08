@@ -5,12 +5,14 @@
 // "שלוש לכידות נפרדות + רביעית שאומרת ששלושתן אחת".
 // A capture is always a NEW unique file, never an edit of an existing one, so it can
 // never fork (aligned with the single-writer cure).
+// 08/11/2026 (אסף: "מערכת אחת עם שני חלונות... כשאנחנו מתקנים זה מתקן את הדבר האחד"):
+// זה הלוכד היחיד. "חוטים" הוא חלון שפותח את הקובץ הזה (?view=capture, קיצור במניפסט),
+// ו-threads.alma01.com מעביר לכאן. מחוטים עברו לכאן התור בטלפון וכפתור "הדבק", ונוסף וידאו.
 import { getToken } from "./auth.js";
-import { uploadCapture, putDrivePathText } from "./graph.js";
-import { CONFIG } from "./config.js";
+import { uploadCapture } from "./graph.js";
 import { toast, withMic } from "./ui.js";
 import { domains } from "./domains.js";
-import { takeShares } from "./queue.js";
+import { takeShares, addCapture, listQueue, queueCount, removeQueued } from "./queue.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
@@ -37,7 +39,9 @@ function device() { return /Android/i.test(navigator.userAgent) ? "android" : "d
 
 function extFromMime(type, fallbackName = "") {
   const map = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3",
-    "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/heic": "heic" };
+    "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/heic": "heic",
+    // 08/11/2026: video (threads-intake/worker/enrich.py VIDEO_EXT transcribes its speech)
+    "video/mp4": "mp4", "video/quicktime": "mov", "video/3gpp": "3gp", "video/x-matroska": "mkv" };
   const base = (type || "").split(";")[0].trim();
   if (map[base]) return map[base];
   const m = fallbackName.match(/\.([A-Za-z0-9]{1,5})$/);
@@ -108,16 +112,57 @@ function capAge() { return capOpen ? Date.now() - (capOpen.lastTouch || capOpen.
 function hasContent() { return !!(capOpen && ((capOpen.text || "").trim() || capOpen.media.length)); }
 
 // auto-seal loop: checks every 5 minutes; also fired on tab load (stale draft from
-// a killed page). Needs a token; without one the envelope simply keeps waiting.
+// a killed page). The queue holds it, so it no longer waits for sign-in (08/11).
 function armAutoSeal() {
   if (sealTimerId) return;
   sealTimerId = setInterval(() => { autoSealIfStale(); }, 5 * 60 * 1000);
 }
 async function autoSealIfStale() {
   if (demoMode || !hasContent() || capAge() < AUTO_SEAL_MS) return;
-  const token = await getToken().catch(() => null);
-  if (!token) return;
-  await sealCapture({ auto: true, token });
+  await sealCapture({ auto: true });
+}
+
+// ---------- the phone queue: upload what "שגר" stored (08/11, from threads-intake) ----------
+// Media first, then the note: a note that references missing media is a broken capture.
+// An item leaves the queue only after Graph confirmed every part of it.
+let draining = false, drainAgain = false;
+export async function drainQueue() {
+  if (demoMode) return;
+  if (draining) { drainAgain = true; return; }
+  if (!navigator.onLine) return;
+  draining = true; drainAgain = false;
+  try {
+    const token = await getToken().catch(() => null);
+    if (!token) return;
+    const items = (await listQueue()).sort((a, b) => a.createdAt - b.createdAt);
+    for (const item of items) {
+      try {
+        for (const m of item.media || []) await uploadCapture(token, `media/${m.name}`, m.blob, m.type);
+        await uploadCapture(token, item.fileName, item.content, item.contentType || "text/markdown");
+        await removeQueued(item.id);
+      } catch (e) {
+        if (e.retryable) { await new Promise((r) => setTimeout(r, (e.retryAfter || 5) * 1000)); continue; }
+        toast("שגיאת העלאה · הלכידה נשמרה בטלפון ותישלח שוב");
+        break;
+      }
+    }
+  } finally {
+    draining = false;
+    refreshWaiting();
+  }
+  if (drainAgain) drainQueue();
+}
+
+// Where a queued capture stands right now, said plainly (threads-intake 21/10: never
+// "נקלט" when it cannot leave the phone).
+async function sentNow() { return navigator.onLine ? !!(await getToken().catch(() => null)) : false; }
+const whereItIs = () => (navigator.onLine ? "נשמר בטלפון ולא נשלח, צריך להתחבר" : "נשמר בטלפון, יישלח כשיחזור האינטרנט");
+async function refreshWaiting() {
+  const el = document.getElementById("cap-waiting");
+  if (!el) return;
+  const n = await queueCount().catch(() => 0);
+  el.hidden = !n;
+  el.textContent = n ? `⏳ ${n === 1 ? "לכידה אחת מחכה" : n + " לכידות מחכות"} בטלפון · ${whereItIs()}` : "";
 }
 
 // ---------- overlay helpers (built on demand, removed on close) ----------
@@ -152,6 +197,8 @@ function openCard(prefill = {}) {
         const img = mk("img", "cap-prev-img"); img.src = URL.createObjectURL(p.blob); row.appendChild(img);
       } else if ((p.type || "").startsWith("audio/")) {
         const au = mk("audio", "cap-prev-audio"); au.controls = true; au.src = URL.createObjectURL(p.blob); row.appendChild(au);
+      } else if ((p.type || "").startsWith("video/")) {
+        const vi = mk("video", "cap-prev-img"); vi.controls = true; vi.preload = "metadata"; vi.src = URL.createObjectURL(p.blob); row.appendChild(vi);
       }
       const rm = mk("button", "btn-ghost cap-part-rm", "הסר"); rm.type = "button";
       rm.addEventListener("click", () => { capOpen.media.splice(i, 1); touchDraft(); renderPrev(); });
@@ -173,6 +220,7 @@ function openCard(prefill = {}) {
   const addBtn = (label, fn) => { const b = mk("button", "btn-ghost", label); b.type = "button"; b.addEventListener("click", fn); addRow.appendChild(b); };
   addBtn("+ הקלטה", () => startRec());
   addBtn("+ תמונה", () => pickPhoto());
+  addBtn("+ וידאו", () => pickVideo());
   addBtn("+ מיקום", () => addLocation(ta));
   sheet.appendChild(addRow);
 
@@ -223,8 +271,8 @@ function addLocation(ta) {
   );
 }
 
-// ---------- seal: one envelope -> one thread file (+ media parts) ----------
-async function sealCapture({ auto = false, token = null }) {
+// ---------- seal: one envelope -> one queued thread file (+ media parts) ----------
+async function sealCapture({ auto = false }) {
   if (!hasContent()) { toast("אין מה לשלוח"); return false; }
   let text = (capOpen.text || "").trim();
   const media = capOpen.media.slice();
@@ -243,32 +291,29 @@ async function sealCapture({ auto = false, token = null }) {
 
   if (demoMode) { discardOpen(); toast("מצב הדגמה · נקלט ✓"); return true; }
   try {
-    const tk = token || await getToken();
-    if (!tk) { if (!auto) toast("התחבר תחילה"); return false; }
-    // media first: a note that references missing media is a broken capture
-    for (let i = 0; i < media.length; i++) {
-      await uploadCapture(tk, `media/${note.mediaNames[i]}`, media[i].blob, media[i].type);
-    }
-    await uploadCapture(tk, note.fileName, note.content, "text/markdown");
-    capOpen = null; try { localStorage.removeItem(CAP_DRAFT_KEY); } catch {}
-    if (auto) { closeSheet(); toast("הלכידה נחתמה לבדה אחרי שעה · תפגוש אותה בנול"); }
-    else showTriage(note.fileName, tk);   // hand straight to triage-from-memory
-    return true;
+    // 08/11: the phone queue first - a capture never fails offline or signed out.
+    await addCapture({ fileName: note.fileName, content: note.content,
+      media: media.map((p, i) => ({ name: note.mediaNames[i], type: p.type, blob: p.blob })) });
   } catch (e) {
-    if (!auto) toast("שגיאת שליחה · " + (e.message || ""));
+    if (!auto) toast("לא נשמר בטלפון · " + (e.message || ""));
     return false;
   }
+  capOpen = null; try { localStorage.removeItem(CAP_DRAFT_KEY); } catch {}
+  drainQueue();
+  if (auto) { closeSheet(); toast("הלכידה נחתמה לבדה אחרי שעה · תפגוש אותה בנול"); }
+  else showTriage(note.fileName, await sentNow());   // hand straight to triage-from-memory
+  return true;
 }
 
 // After send: hand straight to triage. Routing decision is captured at peak context
 // (right after speaking, from memory), written as a single-writer lock op; the
 // transcript catches up async. "אחר כך / במחשב" defers the drill-down to the cockpit.
-function showTriage(fileName, token) {
+function showTriage(fileName, sent) {
   const wrap = document.getElementById("cap-sheet-wrap");
   const sheet = wrap && wrap.querySelector(".cap-sheet");
-  if (!sheet) { toast("נקלט ✓"); return; }
+  if (!sheet) { toast(sent ? "נקלט ✓" : whereItIs()); return; }
   sheet.innerHTML = "";
-  sheet.appendChild(mk("div", "cap-sheet-title", "נקלט ✓ · מיין מהזיכרון (או אחר כך במחשב)"));
+  sheet.appendChild(mk("div", "cap-sheet-title", (sent ? "נקלט ✓" : whereItIs()) + " · מיין מהזיכרון (או אחר כך במחשב)"));
 
   let dome = "alma-r", prio = "";
   sheet.appendChild(mk("div", "cap-flbl", "דום"));
@@ -302,13 +347,15 @@ function showTriage(fileName, token) {
       const id = idOf(fileName);
       const op = { op: "lock", thread: fileName, id, vault: dome, priority: prio, remark: ta.value || "", at: nowStamp() };
       const rand = Math.random().toString(36).slice(2, 8);
-      const opPath = `${CONFIG.inboxPath}/_ops/op-${nowStamp().replace(/[^0-9]/g, "")}-${id}-${rand}.json`;
-      await putDrivePathText(token, opPath, JSON.stringify(op, null, 2));
+      // queued after its note, so the worker never meets a lock before the thread (08/11)
+      await addCapture({ fileName: `_ops/op-${nowStamp().replace(/[^0-9]/g, "")}-${id}-${rand}.json`,
+        content: JSON.stringify(op, null, 2), contentType: "application/json", media: [] });
+      drainQueue();
       closeSheet(); toast("נעול → " + domeLabel(dome) + " · יתויק בסבב הבא");
     } catch (e) { lock.disabled = false; lock.textContent = "נעל ותייק"; toast("נעילה נכשלה · " + (e.message || "")); }
   });
   const later = mk("button", "btn-ghost", "אחר כך / במחשב"); later.type = "button";
-  later.addEventListener("click", () => { closeSheet(); toast("נשלח ✓ · תמיין במחשב"); });
+  later.addEventListener("click", () => { closeSheet(); toast(sent ? "נשלח ✓ · תמיין במחשב" : "נשמר בטלפון · תמיין במחשב"); });
   row.appendChild(lock); row.appendChild(later);
   sheet.appendChild(row);
 }
@@ -328,6 +375,31 @@ function pickPhoto() {
   menu.appendChild(bCam); menu.appendChild(bGal); menu.appendChild(cam); menu.appendChild(gal);
   wrap.appendChild(back); wrap.appendChild(menu);
   document.body.appendChild(wrap);
+}
+
+// ---------- video: record / gallery chooser (08/11: "אין לי שם מקום לקלוט וידאו") ----------
+function pickVideo() {
+  removeOverlay("cap-photo-wrap");
+  const wrap = mk("div", "cap-overlay"); wrap.id = "cap-photo-wrap";
+  const back = mk("div", "cap-backdrop"); back.addEventListener("click", () => removeOverlay("cap-photo-wrap"));
+  const menu = mk("div", "cap-menu");
+  const cam = mk("input"); cam.type = "file"; cam.accept = "video/*"; cam.capture = "environment"; cam.hidden = true;
+  const gal = mk("input"); gal.type = "file"; gal.accept = "video/*"; gal.hidden = true;
+  const onPick = (e) => { const f = e.target.files && e.target.files[0]; removeOverlay("cap-photo-wrap"); if (f) addMedia(f, f.type, f.name); };
+  cam.onchange = onPick; gal.onchange = onPick;
+  const bCam = mk("button", "btn-primary", "🎥 צלם וידאו"); bCam.type = "button"; bCam.addEventListener("click", () => cam.click());
+  const bGal = mk("button", "btn-ghost", "🖼 מהגלריה"); bGal.type = "button"; bGal.addEventListener("click", () => gal.click());
+  menu.appendChild(bCam); menu.appendChild(bGal); menu.appendChild(cam); menu.appendChild(gal);
+  wrap.appendChild(back); wrap.appendChild(menu);
+  document.body.appendChild(wrap);
+}
+
+// ---------- paste: the clipboard into the envelope (from threads-intake, 08/11) ----------
+async function pasteClip() {
+  let text = "";
+  try { text = await navigator.clipboard.readText(); } catch {}
+  openCard(text ? { text } : {});
+  if (!text) toast("הדבק לתוך תיבת הטקסט");
 }
 
 // ---------- voice recording ----------
@@ -435,13 +507,19 @@ export function loadCapture(token, container, opts = {}) {
     container.appendChild(strip);
   }
 
+  // captures still waiting in the phone queue (filled by refreshWaiting)
+  const waiting = mk("p", "hint"); waiting.id = "cap-waiting"; waiting.hidden = true;
+  container.appendChild(waiting);
+
   const grid = mk("div", "cap-grid");
   const actions = [
     ["✍️", "כתוב", () => openCard({})],
     ["🎤", "הקלט", () => startRec()],
     ["📷", "צלם", () => pickPhoto()],
+    ["🎬", "וידאו", () => pickVideo()],
     ["📍", "מיקום", () => addLocation(null)],
     ["🔗", "לינק", () => openCard({})],
+    ["📋", "הדבק", () => pasteClip()],
   ];
   actions.forEach(([ico, label, fn]) => {
     const b = mk("button", "cap-btn"); b.type = "button";
@@ -454,10 +532,10 @@ export function loadCapture(token, container, opts = {}) {
 
   container.appendChild(mk("p", "hint", demoMode
     ? "מצב הדגמה - הלכידה לא נשלחת ל-OneDrive."
-    : "לכידה = מעטפה פתוחה: התחל מכל כיוון, הוסף פנימה, ושגר פעם אחת. הכל נשמר ל-OneDrive ועובר תמלול ומיון אוטומטי."));
+    : "לכידה = מעטפה פתוחה: התחל מכל כיוון, הוסף פנימה, ושגר פעם אחת. הכל נשמר ל-OneDrive ועובר תמלול ומיון אוטומטי. בלי רשת היא מחכה בטלפון ויוצאת לבד."));
 
   // a demo envelope is never sent, so a waiting share stays in IndexedDB for the real one
-  if (!demoMode) receiveShares();
+  if (!demoMode) { receiveShares(); refreshWaiting(); drainQueue(); }
 }
 
 export function loadCaptureDemo(container) { loadCapture(null, container, { demo: true }); }
