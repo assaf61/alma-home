@@ -179,9 +179,12 @@ function renderRow(v, onLock) {
   const gBucket = pillGroup(BUCKETS, "");
   form.appendChild(fieldRow("סל יעד · מה ייעשה", gBucket));
 
-  // vault (9 real folders -> select; pre-selects the machine's suggestion)
+  // vault (9 real folders -> select; pre-selects the machine's suggestion).
+  // 17/11/2026 (אסף, "כן, 1 עד 3"): a machine guess of the sealed vault is never pre-selected;
+  // locking with only a remark had silently confirmed it (r7qq, 31/10). The vault is a deliberate pick.
   const sel = mk("select");
-  VAULT_OPTIONS().forEach(([slug, label]) => { const o = mk("option", null, label); o.value = slug; if (slug === v.sug) o.selected = true; sel.appendChild(o); });
+  const pre = v.sug === "alma-adinveod" ? "alma-r" : v.sug;
+  VAULT_OPTIONS().forEach(([slug, label]) => { const o = mk("option", null, label); o.value = slug; if (slug === pre) o.selected = true; sel.appendChild(o); });
   form.appendChild(fieldRow("לאן שייך · וולט", sel));
 
   // domain tag (free text + quick pills)
