@@ -4,7 +4,8 @@
 // live per session and rendered in memory. A shared image/audio waits in
 // IndexedDB only until the capture tab takes it into the open envelope.
 
-const CACHE = "ah-shell-v57"; // 17/11/2026: lock screen never pre-selects the sealed vault (v56 08/11: one collector)
+const CACHE = "ah-shell-v58"; // 01/12/2026: msal-browser pinned to 3.30.0 with SRI integrity
+// v57 (17/11/2026): lock screen never pre-selects the sealed vault (v56 08/11: one collector)
 // v55 (05/11/2026): engine.js drops the unused machine-reach block
 // v54 (01/11/2026): share_target is POST with files - images and audio join the open envelope
 // v53 (25/10/2026): valid_on at display time, past events, demo loads once with phase-1 fields

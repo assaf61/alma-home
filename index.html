@@ -14,7 +14,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;600;700&family=DM+Sans:wght@400;500;600&family=Cormorant+Garamond:wght@300;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
-  <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3/lib/msal-browser.min.js" defer></script>
+  <!-- 01/12/2026 (app-security-check): נעול לגרסה מדויקת עם חותמת integrity. שדרוג = גרסה + חותמת חדשות יחד. -->
+  <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.30.0/lib/msal-browser.min.js" integrity="sha384-YnOjsoOxSYo65h1BXWnSq24bFbqW8HfzMWSEQxYEMRmjW9Vl1J3HZI3iZxqNYvIi" crossorigin="anonymous" defer></script>
 </head>
 <body>
   <header class="strip">
@@ -59,6 +60,6 @@
 
   <script type="module" src="app.js"></script>
   <script src="read-aloud-neural.js"></script>
-<div id="app-version" style="position:fixed;inset-inline-end:6px;bottom:calc(76px + env(safe-area-inset-bottom));font:11px/1.4 system-ui,sans-serif;opacity:.45;pointer-events:none;z-index:9999">v57 · נעילה בבחירה</div>
+<div id="app-version" style="position:fixed;inset-inline-end:6px;bottom:calc(76px + env(safe-area-inset-bottom));font:11px/1.4 system-ui,sans-serif;opacity:.45;pointer-events:none;z-index:9999">v58 · ספריית התחברות נעולה</div>
 </body>
 </html>
