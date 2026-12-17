@@ -4,7 +4,7 @@
 // live per session and rendered in memory. A shared image/audio waits in
 // IndexedDB only until the capture tab takes it into the open envelope.
 
-const CACHE = "ah-shell-v58"; // 01/12/2026: msal-browser pinned to 3.30.0 with SRI integrity
+const CACHE = "ah-shell-v59"; // 17/12/2026: the "חוטים" shortcut gets its own icon (was blank on the phone)
 // v57 (17/11/2026): lock screen never pre-selects the sealed vault (v56 08/11: one collector)
 // v55 (05/11/2026): engine.js drops the unused machine-reach block
 // v54 (01/11/2026): share_target is POST with files - images and audio join the open envelope
@@ -20,7 +20,7 @@ const SHELL = [
   "./app.js", "./auth.js", "./graph.js", "./config.js", "./queue.js", "./domains.js",
   "./brief.js", "./threads.js", "./capture.js", "./questions.js", "./actions.js", "./engine.js", "./answer.js", "./counter.js", "./ui.js", "./brief-sample.json", "./gigs-sample.json", "./engine-board-sample.json",
   "./read-aloud-neural.js",
-  "./alma-enso.jpg", "./icon-192.png", "./icon-512.png",
+  "./alma-enso.jpg", "./icon-192.png", "./icon-512.png", "./icon-threads-192.png",
 ];
 
 self.addEventListener("install", (e) => {
