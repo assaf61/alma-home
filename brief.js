@@ -128,7 +128,19 @@ function openGraphsOverlay(token, path, date) {
   const bar = mk("div", "graphs-bar");
   const close = mk("button", "btn-ghost", "✕ סגירה");
   close.type = "button";
-  close.addEventListener("click", () => ov.remove());
+  // 19/12 (סקירת הגרפים, "ב: לכל גרף"): 💬 בכל כרטיס בתוך הדף שולח postMessage, וכאן הוא נפתח כהערה
+  // שמעוגנת לגרף המסוים: graphs:<date>:<card>. רק הודעות מה-iframe של הצופה הזה מתקבלות.
+  let fr = null;
+  const onGraphNote = (e) => {
+    const d = e.data;
+    if (!fr || e.source !== fr.contentWindow || !d || d.type !== "alma-graph-note" || !date) return;
+    const card = String(d.card || "").replace(/[^a-z0-9-]/gi, "").slice(0, 40);
+    if (!card) return;
+    openNote({ surface: "graphs", date, key: "graphs:" + date + ":" + card, title: String(d.title || card).slice(0, 80) + " · " + date }, { demo: notesCtx.demo });
+  };
+  window.addEventListener("message", onGraphNote);
+  const shut = () => { window.removeEventListener("message", onGraphNote); ov.remove(); };
+  close.addEventListener("click", shut);
   bar.appendChild(close);
   bar.appendChild(mk("span", "over", "הסיכום בגרפים"));
   // 19/12 (שכבת התגובה): הערה על הגרפים מתוך הצופה עצמו. התוכן של הגרפים לא נגוע כאן.
@@ -138,13 +150,13 @@ function openGraphsOverlay(token, path, date) {
   body.appendChild(mk("p", "muted pad", "טוען את הגרפים…"));
   ov.appendChild(body);
   ov.tabIndex = -1;
-  ov.addEventListener("keydown", (e) => { if (e.key === "Escape") ov.remove(); });
+  ov.addEventListener("keydown", (e) => { if (e.key === "Escape") shut(); });
   document.body.appendChild(ov);
   ov.focus();
   getDrivePathText(token, path).then((html) => {
     body.innerHTML = "";
     if (!html) { body.appendChild(mk("p", "err-msg pad", "דף-הגרפים לא נמצא ב-OneDrive")); return; }
-    const fr = document.createElement("iframe");
+    fr = document.createElement("iframe");
     fr.className = "graphs-frame";
     fr.setAttribute("title", "הסיכום בגרפים");
     fr.srcdoc = html;
