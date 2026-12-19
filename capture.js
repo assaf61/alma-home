@@ -52,17 +52,33 @@ function extFromMime(type, fallbackName = "") {
 // distribute) treats merged-app captures identically. 21/07: media is now a LIST -
 // the first (primary) lands in the `media:` key (the one enrich transcribes/analyzes);
 // every part is embedded in the body so distribute moves them all with the thread.
-function buildNote({ kind, text = "", mediaParts = [], sourceUrl = null }) {
+// 19/12/2026 (חוט n23u, שכבת התגובה): הערה על פסקה/פרק/כרטיס/מקור בבריף ובמהדורה היא לכידה רגילה
+// עם עוגן. about = { surface, date, key, title, quote, src }. השדות נכתבים לפרונטמטר, הציטוט לגוף,
+// ו-brief_notes.py בונה מהם את brief-notes.json שהבריף מציג מתחת לעוגן ושהמהדורה הבאה קוראת.
+const yq = (s) => `"${String(s == null ? "" : s).replace(/["\\\n\r]/g, " ").slice(0, 300)}"`;
+function buildNote({ kind, text = "", mediaParts = [], sourceUrl = null, about = null }) {
   const d = new Date();
   const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const stem = `${date}-${pad(d.getHours())}${pad(d.getMinutes())}-${kind}-${shortId()}`;
   const mediaNames = mediaParts.map((p, i) => `${stem}${i ? "-" + (i + 1) : ""}.${p.ext}`);
   const fm = ["---", "type: capture", `capture_kind: ${kind}`, "target_vault: alma-threads",
-    "status: raw", `created: ${date}`, "owner: assaf", "tags: []", "enriched: false", `device: ${device()}`];
+    "status: raw", `created: ${date}`, "owner: assaf", about ? "tags: [brief-note]" : "tags: []", "enriched: false", `device: ${device()}`];
   if (sourceUrl) fm.push(`source_url: "${String(sourceUrl).replace(/["\n\r]/g, "")}"`);
   if (mediaNames.length) fm.push(`media: media/${mediaNames[0]}`);
+  if (about) {
+    fm.push(`about_surface: ${about.surface || "brief"}`, `about_date: ${about.date || date}`,
+      `about_key: ${yq(about.key)}`, `about_title: ${yq(about.title)}`);
+    if (about.src) fm.push(`about_src: ${yq(about.src)}`);
+  }
   fm.push("---", "");
   let body = "";
+  if (about) {
+    const where = { edition: "מהדורה", brief: "בריף", graphs: "הגרפים", source: "מקור" }[about.surface] || "בריף";
+    body += `> הערה על: ${about.title || about.key}${about.date ? " · " + where + " " + about.date : ""}\n`;
+    if (about.quote) body += `> «${String(about.quote).replace(/\n+/g, " ").slice(0, 400)}»\n`;
+    if (about.src) body += `> מקור: ${about.src}\n`;
+    body += "\n";
+  }
   mediaNames.forEach((n) => { body += `![[media/${n}]]\n`; });
   if (mediaNames.length) body += "\n";
   if (sourceUrl) body += `${sourceUrl}\n\n`;
@@ -87,7 +103,7 @@ let sealTimerId = null;
 function persistDraft() {
   try {
     if (capOpen && (capOpen.text || "").trim()) {
-      localStorage.setItem(CAP_DRAFT_KEY, JSON.stringify({ startedAt: capOpen.startedAt, lastTouch: capOpen.lastTouch, text: capOpen.text }));
+      localStorage.setItem(CAP_DRAFT_KEY, JSON.stringify({ startedAt: capOpen.startedAt, lastTouch: capOpen.lastTouch, text: capOpen.text, about: capOpen.about || null }));
     } else if (!capOpen || !capOpen.media.length) {
       localStorage.removeItem(CAP_DRAFT_KEY);
     }
@@ -105,7 +121,7 @@ function restoreDraft() {
     const raw = localStorage.getItem(CAP_DRAFT_KEY);
     if (!raw) return;
     const d = JSON.parse(raw);
-    if ((d.text || "").trim()) capOpen = { startedAt: d.startedAt || Date.now(), lastTouch: d.lastTouch || Date.now(), text: d.text, media: [] };
+    if ((d.text || "").trim()) capOpen = { startedAt: d.startedAt || Date.now(), lastTouch: d.lastTouch || Date.now(), text: d.text, media: [], about: d.about || null };
   } catch { /* corrupt draft - ignore */ }
 }
 function capAge() { return capOpen ? Date.now() - (capOpen.lastTouch || capOpen.startedAt) : 0; }
@@ -183,9 +199,15 @@ function openCard(prefill = {}) {
   back.addEventListener("click", () => { closeSheet(); toast("הלכידה נשארת פתוחה · חזור אליה מתי שתרצה"); });
   const sheet = mk("div", "cap-sheet");
 
-  sheet.appendChild(mk("div", "cap-sheet-title", "לכידה פתוחה"));
-  const hint = mk("p", "hint", "הוסף פנימה מה שבא - הכל נחתם יחד ב\"שגר\". שכחת? אחרי שעה היא נחתמת לבדה ותפגוש אותה בנול.");
-  sheet.appendChild(hint);
+  const ab = capOpen.about;
+  if (ab) {
+    sheet.appendChild(mk("div", "cap-sheet-title", "💬 הערה על: " + (ab.title || ab.key)));
+    if (ab.quote) sheet.appendChild(mk("p", "cap-about-quote", "«" + String(ab.quote).slice(0, 220) + (String(ab.quote).length > 220 ? "…" : "") + "»"));
+    sheet.appendChild(mk("p", "hint", "הקלט, הכתב או כתוב. ההערה נשמרת כחוט, מופיעה כאן מתחת לפסקה, וחוזרת אליך כשהנושא עולה שוב."));
+  } else {
+    sheet.appendChild(mk("div", "cap-sheet-title", "לכידה פתוחה"));
+    sheet.appendChild(mk("p", "hint", "הוסף פנימה מה שבא - הכל נחתם יחד ב\"שגר\". שכחת? אחרי שעה היא נחתמת לבדה ותפגוש אותה בנול."));
+  }
 
   // previews of every collected part
   const prev = mk("div", "cap-prev"); sheet.appendChild(prev);
@@ -208,10 +230,25 @@ function openCard(prefill = {}) {
   }
   renderPrev();
 
+  if (ab) {
+    // הקול הוא העיקר (אסף לוחץ, לא מקליד): כפתור הקלטה גדול בראש ההערה.
+    const rec = mk("button", "btn-primary cap-note-rec", "🎙 הקלט הערה"); rec.type = "button";
+    rec.addEventListener("click", () => { capOpen.text = ta.value; touchDraft(); startRec(); });
+    sheet.appendChild(rec);
+  }
   const ta = mk("textarea", "cap-ta"); ta.id = "cap-ta";
-  ta.placeholder = "כתוב, הדבק לינק, או הכתב במיקרופון…";
+  ta.placeholder = ab ? "או כתוב / הכתב במיקרופון…" : "כתוב, הדבק לינק, או הכתב במיקרופון…";
   ta.value = capOpen.text || "";
   ta.addEventListener("input", () => { capOpen.text = ta.value; touchDraft(); });
+  // 19/12/2026 (חוט b1x7, "בהדבק זה רק לינק... אני לא מצליח להדביק את התמונה"): Ctrl+V של
+  // צילום-מסך בתיבה נכנס למעטפה כתמונה, לא נבלע.
+  ta.addEventListener("paste", (e) => {
+    const files = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => /^(image|video)\//.test(f.type));
+    if (!files.length) return;
+    e.preventDefault();
+    capOpen.text = ta.value; touchDraft();
+    files.forEach((f) => addMedia(f, f.type, f.name || "paste.png"));
+  });
   // wvg4 (21/07): מיקרופון-הכתבה בחלון הלוכד - היה חסר, בניגוד לכל שאר המשטחים.
   sheet.appendChild(withMic(ta));
 
@@ -221,6 +258,12 @@ function openCard(prefill = {}) {
   addBtn("+ הקלטה", () => startRec());
   addBtn("+ תמונה", () => pickPhoto());
   addBtn("+ וידאו", () => pickVideo());
+  addBtn("+ הדבק תמונה", async () => {
+    capOpen.text = ta.value; touchDraft();
+    const imgs = await clipImages();
+    if (!imgs.length) { toast("אין תמונה בלוח · צלם מסך ונסה שוב"); return; }
+    imgs.forEach((b) => addMedia(b, b.type, "paste." + extFromMime(b.type)));
+  });
   addBtn("+ מיקום", () => addLocation(ta));
   sheet.appendChild(addRow);
 
@@ -287,9 +330,13 @@ async function sealCapture({ auto = false }) {
   media.sort((a, b) => (a === audio ? -1 : b === audio ? 1 : 0));
   if (sourceUrl && text) text = text.replace(sourceUrl, "").replace(/\n{3,}/g, "\n\n").trim();
 
-  const note = buildNote({ kind, text, mediaParts: media, sourceUrl });
+  const about = capOpen.about || null;
+  const note = buildNote({ kind, text, mediaParts: media, sourceUrl, about });
 
-  if (demoMode) { discardOpen(); toast("מצב הדגמה · נקלט ✓"); return true; }
+  if (demoMode) {
+    if (about) recordLocalNote(about, note.fileName, kind, text);
+    discardOpen(); toast("מצב הדגמה · נקלט ✓"); return true;
+  }
   try {
     // 08/11: the phone queue first - a capture never fails offline or signed out.
     await addCapture({ fileName: note.fileName, content: note.content,
@@ -299,10 +346,54 @@ async function sealCapture({ auto = false }) {
     return false;
   }
   capOpen = null; try { localStorage.removeItem(CAP_DRAFT_KEY); } catch {}
+  if (about) {
+    // הערה על הבריף: נעילה ל-Alma.R כמו "נעל ותייק" עם ברירת-המחדל, בלי מסך מיון - הנושא כבר ידוע.
+    try {
+      const id = idOf(note.fileName);
+      const op = { op: "lock", thread: note.fileName, id, vault: "alma-r", priority: "", remark: "הערה על " + (about.title || about.key), at: nowStamp() };
+      const rand = Math.random().toString(36).slice(2, 8);
+      await addCapture({ fileName: `_ops/op-${nowStamp().replace(/[^0-9]/g, "")}-${id}-${rand}.json`,
+        content: JSON.stringify(op, null, 2), contentType: "application/json", media: [] });
+    } catch { /* בלי נעילה ההערה מחכה בנול - לא אובדת */ }
+    recordLocalNote(about, note.fileName, kind, text);
+    drainQueue();
+    closeSheet();
+    toast((await sentNow()) ? "💬 ההערה נשמרה ומחוברת לנושא" : "💬 ההערה נשמרה בטלפון · תישלח כשיהיה חיבור");
+    return true;
+  }
   drainQueue();
   if (auto) { closeSheet(); toast("הלכידה נחתמה לבדה אחרי שעה · תפגוש אותה בנול"); }
   else showTriage(note.fileName, await sentNow());   // hand straight to triage-from-memory
   return true;
+}
+
+// ---------- שכבת התגובה (19/12/2026, חוט n23u) ----------
+// openNote פותח את אותה מעטפה בדיוק, עם עוגן. מעטפה פתוחה אחרת (בלי עוגן או עם עוגן אחר)
+// נחתמת קודם בשקט, כדי שהערה על פרק לא תתערבב בלכידה שלא קשורה אליו.
+const LOCAL_NOTES_KEY = "brief-notes-local";
+function recordLocalNote(about, file, kind, text) {
+  try {
+    const arr = JSON.parse(localStorage.getItem(LOCAL_NOTES_KEY) || "[]");
+    const keep = arr.filter((n) => Date.now() - Date.parse(n.at) < 14 * 864e5);
+    keep.push({ key: about.key, title: about.title || "", surface: about.surface || "brief", date: about.date || "",
+      file, kind, text: kind === "voice" && !text ? "" : text, at: new Date().toISOString(), pending: true });
+    localStorage.setItem(LOCAL_NOTES_KEY, JSON.stringify(keep));
+  } catch { /* storage blocked - ההערה עדיין בתור ובדיסק */ }
+  window.dispatchEvent(new CustomEvent("alma-note", { detail: { key: about.key } }));
+}
+export function localNotes() {
+  try { return JSON.parse(localStorage.getItem(LOCAL_NOTES_KEY) || "[]"); } catch { return []; }
+}
+export async function openNote(about, opts = {}) {
+  if (opts.demo) demoMode = true;
+  restoreDraft();
+  if (hasContent() && (!capOpen.about || capOpen.about.key !== about.key)) {
+    await sealCapture({ auto: true });
+    toast("הלכידה הפתוחה נשלחה לנול · עכשיו ההערה");
+  }
+  ensureOpen().about = about;
+  touchDraft();
+  openCard({ noFocus: true });
 }
 
 // After send: hand straight to triage. Routing decision is captured at peak context
@@ -395,9 +486,27 @@ function pickVideo() {
 }
 
 // ---------- paste: the clipboard into the envelope (from threads-intake, 08/11) ----------
+// 19/12/2026 (חוט b1x7): הלוח נקרא קודם כתמונה (צילום-מסך), ורק אחר-כך כטקסט.
+async function clipImages() {
+  if (!navigator.clipboard || !navigator.clipboard.read) return [];
+  try {
+    const out = [];
+    for (const it of await navigator.clipboard.read()) {
+      const t = it.types.find((x) => x.startsWith("image/"));
+      if (t) out.push(await it.getType(t));
+    }
+    return out;
+  } catch { return []; }
+}
 async function pasteClip() {
+  const imgs = await clipImages();
   let text = "";
   try { text = await navigator.clipboard.readText(); } catch {}
+  if (imgs.length) {
+    if (text) openCard({ text, noFocus: true });
+    imgs.forEach((b) => addMedia(b, b.type, "paste." + extFromMime(b.type)));
+    return;
+  }
   openCard(text ? { text } : {});
   if (!text) toast("הדבק לתוך תיבת הטקסט");
 }

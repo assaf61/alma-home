@@ -652,3 +652,30 @@ img, audio, video, iframe, svg { max-width: 100%; }
 /* ---------- 08/11/2026: חלון "חוטים" (?view=capture) - אותו לוכד, בלי שאר הלשוניות ---------- */
 .capture-only .bottom-nav { display: none; }
 @media (min-width: 900px) { body.capture-only { padding-right: 0; } }
+
+/* 19/12/2026 (חוט mq8e): שמות המקורות בבריף ובמהדורה הם קישור חי */
+.src-link { color: var(--sky-d); text-decoration: underline; text-underline-offset: 2px; word-break: break-word; }
+.src-link:active { color: var(--txt-x); }
+
+/* 19/12/2026 (חוטים n23u, mmzg): שכבת התגובה - 💬 ליד פרק, פסקה, כרטיס, מקור וגרפים */
+.note-btn { background: none; border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; margin-inline-start: 8px;
+  font: inherit; font-size: 13px; line-height: 1.6; color: var(--txt-m); cursor: pointer; vertical-align: middle; }
+.note-btn:active { background: var(--sky-l); color: var(--txt-x); }
+.graphs-bar .note-btn { margin-inline-start: auto; }
+.note-para-btn { display: block; margin: 2px 0 10px; }
+.note-able { cursor: pointer; }
+.note-able:active { background: var(--sky-l); }
+.note-slot { margin: 6px 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.note-slot[hidden] { display: none; }
+.note-row { border-inline-start: 3px solid var(--sky); background: var(--sky-l); border-radius: 6px; padding: 8px 10px; }
+.note-head { font-size: 12px; color: var(--txt-m); }
+.note-txt { color: var(--txt); white-space: pre-wrap; }
+.note-ans { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--txt); font-size: 14px; }
+.note-ans-lbl { color: var(--sage-d); font-weight: 600; }
+.note-meta { margin-top: 4px; font-size: 12px; color: var(--txt-s); }
+.cap-about-quote { margin: 4px 0 8px; padding: 6px 10px; border-inline-start: 3px solid var(--acc); color: var(--txt-m); font-size: 14px; }
+.cap-note-rec { width: 100%; padding: 14px; font-size: 17px; margin-bottom: 8px; }
+.src-list { margin: 6px 0; padding-inline-start: 18px; }
+/* הלוכד וגיליון-המקור נפתחים מעל צופה-הגרפים (60) ומעל פס-ההקראה (9999), שכיסה את "שגר" במחשב */
+.cap-overlay { z-index: 10000; }
+.toast { z-index: 10001; }

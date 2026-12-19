@@ -4,7 +4,7 @@
 // live per session and rendered in memory. A shared image/audio waits in
 // IndexedDB only until the capture tab takes it into the open envelope.
 
-const CACHE = "ah-shell-v59"; // 17/12/2026: the "חוטים" shortcut gets its own icon (was blank on the phone)
+const CACHE = "ah-shell-v60"; // 19/12/2026: שכבת התגובה - 💬 בבריף ובמהדורה, מקורות לחיצים, הדבקת תמונה בלוכד
 // v57 (17/11/2026): lock screen never pre-selects the sealed vault (v56 08/11: one collector)
 // v55 (05/11/2026): engine.js drops the unused machine-reach block
 // v54 (01/11/2026): share_target is POST with files - images and audio join the open envelope

@@ -6,10 +6,11 @@
 //     instead show a compact CTA that routes to #threads
 //   - take data live (no embedded encrypted payload / forge)
 import { CONFIG } from "./config.js";
-import { getDrivePathText, getDrivePathBlob } from "./graph.js";
+import { getDrivePathText, getDrivePathBlob, getDriveWebUrl } from "./graph.js";
+import { openNote, localNotes } from "./capture.js";
 import { handleButton, validHandle, renderHomeQuestions } from "./answer.js";
 import { submitAnswer, cardId } from "./counter.js";
-import { speak, micButton } from "./ui.js";
+import { speak, micButton, toast } from "./ui.js";
 
 const LOGO = "./alma-enso.jpg";
 
@@ -21,11 +22,40 @@ function isTime(s) { return /[0-9].*[:\u2013-]/.test(s); }
 
 // 03/10/2026 (שלב 1, חוזה "מרנדר-המהדורה"): הערות HTML, ---, **bold**, טבלאות, גדרות-קוד,
 // קישורים וסדר מעקב-אימוצים. הכל בבנייה ב-DOM, בלי innerHTML. זהה ל-brief-template.html.
+// 19/12/2026 (חוט mq8e, "אני רוצה שאם אני לוחץ על זה, אני קופץ ישר לשם"): קישור http(s) -
+// גלוי או בתבנית [שם](כתובת) - נהיה קישור חי. נתיב-דיסק יחסי ([..](../x.html)) נשאר טקסט, כי מהטלפון הוא מת.
+// התווית היא שם המקור ולא הכתובת המלאה: "importai · import-ai-478-math-for-alignment".
+const LINK_RE = /\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()"']+[^\s<>()"'.,;:!?])/g;
+function srcLabel(url) {
+  try {
+    const u = new URL(url);
+    let host = u.hostname.replace(/^www\./, "");
+    const parts = host.split(".");
+    if (parts.length > 2 && /^(substack|bearblog|github|medium|blogspot|wordpress)$/.test(parts[parts.length - 2])) host = parts[0];
+    else host = parts.length > 1 ? parts[parts.length - 2] : host;
+    const seg = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "");
+    return seg ? `${host} · ${seg}` : host;
+  } catch { return url; }
+}
+function linkEl(url, label) {
+  const a = mk("a", "src-link", label || srcLabel(url));
+  a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+  return a;
+}
+function textWithLinks(el, s) {
+  let last = 0; LINK_RE.lastIndex = 0; let m;
+  while ((m = LINK_RE.exec(s))) {
+    if (m.index > last) el.appendChild(document.createTextNode(s.slice(last, m.index)));
+    if (m[2]) el.appendChild(linkEl(m[2], m[1] || null)); else el.appendChild(linkEl(m[3]));
+    last = LINK_RE.lastIndex;
+  }
+  if (last < s.length) el.appendChild(document.createTextNode(s.slice(last)));
+}
 function inlineInto(el, text) {
-  const clean = String(text).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/`([^`]+)`/g, "$1");
+  const clean = String(text).replace(/\[([^\]]*)\]\((?!https?:)[^)]*\)/g, "$1").replace(/`([^`]+)`/g, "$1");
   clean.split(/\*\*(.+?)\*\*/).forEach((part, i) => {
     if (!part) return;
-    if (i % 2) el.appendChild(mk("strong", null, part)); else el.appendChild(document.createTextNode(part));
+    if (i % 2) textWithLinks(el.appendChild(mk("strong")), part); else textWithLinks(el, part);
   });
   return el;
 }
@@ -93,7 +123,7 @@ function mdInto(root, md) {
 // צופה-הגרפים (01/08): דף-הדשבורד השבועי נמשך חי מ-OneDrive באותו צינור Graph
 // שהבריף עצמו עובר בו, ומוצג ב-iframe מעל האפליקציה - בלי לצאת מה-PWA ובלי
 // חשיפה ציבורית. srcdoc הוא same-origin, כך שה-JS הפנימי של הדשבורד רץ כרגיל.
-function openGraphsOverlay(token, path) {
+function openGraphsOverlay(token, path, date) {
   const ov = mk("div", "graphs-overlay");
   const bar = mk("div", "graphs-bar");
   const close = mk("button", "btn-ghost", "✕ סגירה");
@@ -101,6 +131,8 @@ function openGraphsOverlay(token, path) {
   close.addEventListener("click", () => ov.remove());
   bar.appendChild(close);
   bar.appendChild(mk("span", "over", "הסיכום בגרפים"));
+  // 19/12 (שכבת התגובה): הערה על הגרפים מתוך הצופה עצמו. התוכן של הגרפים לא נגוע כאן.
+  if (date) bar.appendChild(noteBtn({ surface: "graphs", date, key: "graphs:" + date, title: "הסיכום בגרפים · " + date }, "💬 הערה על הגרפים"));
   ov.appendChild(bar);
   const body = mk("div", "graphs-body");
   body.appendChild(mk("p", "muted pad", "טוען את הגרפים…"));
@@ -120,6 +152,161 @@ function openGraphsOverlay(token, path) {
   }).catch((e) => {
     body.innerHTML = "";
     body.appendChild(mk("p", "err-msg pad", "שגיאה בטעינת הגרפים: " + e.message));
+  });
+}
+
+// ---------- שכבת התגובה (19/12/2026, חוטים n23u, mmzg, mq8e) ----------
+// אסף: "בכל בריף באשר הוא, על כל נושא, על כל פסקה, על כל גרף... יהיה לי אפשרות להכניס הודעה קולית או טקסט".
+// 💬 פותח את הלוכד (openNote) עם עוגן. ההערה נשמרת כחוט רגיל ב-Alma.R, מופיעה מיד מתחת לעוגן
+// (מהטלפון עצמו), ואחר-כך מ-brief-notes.json שהמכונה בונה (brief_notes.py) - יחד עם תשובת המכונה.
+// מפתח קבוע לכל עוגן: כרטיס לפי כותרתו ומקור לפי כתובתו חוזרים בכל יום שהם עולים; פרק-מהדורה
+// חדש מקבל את ההערות הקודמות דרך בונה-המהדורה, שמצמיד "מה אמרת על זה" לפרק המתאים.
+const NOTES_PATH = "Alma Mind/Alma.R/00-system/brief/brief-notes.json";
+const noteSlots = new Map();      // key -> [div.note-slot]
+let notesIdx = null;              // { notes: { key: [ {at,kind,text,answer,file} ] } }
+let notesCtx = { token: null, demo: false };
+const normKey = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 90);
+function noteSlot(key) {
+  const el = mk("div", "note-slot"); el.dataset.key = key;
+  if (!noteSlots.has(key)) noteSlots.set(key, []);
+  noteSlots.get(key).push(el);
+  paintSlot(el, key);
+  return el;
+}
+function fmtNoteAt(iso) {
+  const t = new Date(iso); if (isNaN(t)) return "";
+  const f = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(t);
+  const g = (k) => (f.find((p) => p.type === k) || {}).value || "";
+  return `${g("day")}/${g("month")} ${g("hour")}:${g("minute")}`;
+}
+function notesFor(key) {
+  const idx = (notesIdx && notesIdx.notes && notesIdx.notes[key]) || [];
+  const seen = new Set(idx.map((n) => n.file));
+  const loc = localNotes().filter((n) => n.key === key && !seen.has(n.file));
+  return idx.concat(loc).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+}
+function paintSlot(el, key) {
+  el.innerHTML = "";
+  const list = notesFor(key);
+  if (!list.length) { el.hidden = true; return; }
+  el.hidden = false;
+  list.forEach((n) => {
+    const row = mk("div", "note-row");
+    const head = mk("div", "note-head", "💬 " + (fmtNoteAt(n.at) || "") + (n.date && n.surface === "edition" && n.from_prev ? " · מהמהדורה של " + n.date : ""));
+    row.appendChild(head);
+    const body = (n.text || "").trim();
+    row.appendChild(mk("div", "note-txt", body || (n.kind === "voice" ? "🎤 הערה קולית · התמליל בדרך" : n.kind === "photo" ? "🖼 תמונה" : "…")));
+    if (n.answer) {
+      const a = mk("div", "note-ans");
+      const short = String(n.answer).length > 280 ? String(n.answer).slice(0, 280) + "…" : String(n.answer);
+      a.appendChild(mk("span", "note-ans-lbl", "המכונה" + (n.answer_at ? " · " + fmtNoteAt(n.answer_at) : "") + ": "));
+      a.appendChild(document.createTextNode(short));
+      row.appendChild(a);
+    } else if (n.pending) {
+      row.appendChild(mk("div", "note-meta", "נשמר · ממתין לסבב הבא של המכונה"));
+    }
+    el.appendChild(row);
+  });
+}
+function paintAllSlots() { noteSlots.forEach((els, key) => els.forEach((el) => el.isConnected && paintSlot(el, key))); }
+window.addEventListener("alma-note", () => paintAllSlots());
+async function loadNotesIndex(token) {
+  if (!token) return;
+  try {
+    const raw = await getDrivePathText(token, NOTES_PATH);
+    notesIdx = raw ? JSON.parse(raw) : { notes: {} };
+    paintAllSlots();
+  } catch { /* בלי האינדקס עדיין מוצגות ההערות שנכתבו מהמכשיר הזה */ }
+}
+function noteBtn(about, label) {
+  const b = mk("button", "note-btn", label || "💬"); b.type = "button";
+  b.title = "הערה"; b.setAttribute("aria-label", "הערה על " + (about.title || ""));
+  b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); openNote(about, { demo: notesCtx.demo }); });
+  return b;
+}
+
+// מקור: לחיצה פותחת גיליון עם שתי דלתות - "פתח את המקור" ו"הערה על המקור" (הכרעת אסף 19/12: "צריך את שני הדברים").
+// שם-קובץ מתורגם לנתיב OneDrive ונפתח דרך webUrl; מה שלא נמצא נשאר עם הערה בלבד.
+function fileCandidates(src) {
+  const m = String(src).match(/[^\s,;"'«»()]+\.(md|json|html|pdf|docx|xlsx|txt|csv)\b/i);
+  if (!m) return [];
+  const p = m[0].replace(/\\/g, "/").replace(/^\/+/, "");
+  const name = p.split("/").pop();
+  const out = [];
+  if (/^Alma\.R\//.test(p) || /^Alma\.Threads\//.test(p)) out.push("Alma Mind/" + p);
+  if (/^(OD - |Alma Mind\/)/.test(p)) out.push(p);
+  if (/^HANDOVER-/i.test(name)) out.push("OD - Alma/IT/AI/AI - מקומי/handovers/" + name);
+  if (name === "actions.md") out.push("Alma Mind/Alma.R/00-system/actions.md");
+  if (!p.includes("/")) out.push("Alma Mind/Alma.R/00-system/" + name, "Alma Mind/Alma.R/10-wiki/" + name);
+  return out;
+}
+function openSourceSheet(src, label, ctx) {
+  const isUrl = /^https?:\/\//.test(src);
+  const key = "src:" + normKey(src);
+  const about = { surface: "source", date: ctx.date || "", key, title: label || src, src };
+  const wrap = mk("div", "cap-overlay"); wrap.id = "src-sheet-wrap";
+  const back = mk("div", "cap-backdrop"); back.addEventListener("click", () => wrap.remove());
+  const sheet = mk("div", "cap-sheet");
+  sheet.appendChild(mk("div", "cap-sheet-title", "מקור · " + (label || src)));
+  const row = mk("div", "cap-sheet-row");
+  const cands = isUrl ? [] : fileCandidates(src);
+  if (isUrl || cands.length) {
+    const op = mk("button", "btn-primary", "↗ פתח את המקור"); op.type = "button";
+    op.addEventListener("click", async () => {
+      if (isUrl) { window.open(src, "_blank", "noopener"); return; }
+      if (!ctx.token) { toast("מצב הדגמה · אין חיבור ל-OneDrive"); return; }
+      const w = window.open("about:blank", "_blank");
+      for (const c of cands) {
+        try { const u = await getDriveWebUrl(ctx.token, c); if (u) { if (w) w.location.href = u; else location.href = u; return; } } catch { /* next */ }
+      }
+      if (w) w.close();
+      toast("הקובץ לא נמצא ב-OneDrive · אפשר להשאיר עליו הערה");
+    });
+    row.appendChild(op);
+  } else {
+    sheet.appendChild(mk("p", "hint", "המקור הזה הוא שם בלבד, בלי קובץ שאפשר לפתוח. ההערה עליו עדיין נשמרת ונקשרת אליו."));
+  }
+  const nb = mk("button", isUrl || cands.length ? "btn-ghost" : "btn-primary", "💬 הערה על המקור"); nb.type = "button";
+  nb.addEventListener("click", () => { wrap.remove(); openNote(about, { demo: ctx.demo }); });
+  row.appendChild(nb);
+  sheet.appendChild(row);
+  sheet.appendChild(noteSlot(key));
+  wrap.appendChild(back); wrap.appendChild(sheet);
+  document.body.appendChild(wrap);
+}
+
+// מהדורה: 💬 על כל פרק (h2), ולחיצה על פסקה פותחת לה 💬 משלה. קישורי-מקור עוברים לגיליון-המקור.
+function annotateEdition(root, date, ctx) {
+  let chapter = { title: "פתיח המהדורה", key: `ed:${date}:פתיח` };
+  let pi = 0;
+  Array.from(root.children).forEach((el) => {
+    if (el.tagName === "H2" || el.tagName === "H3") {
+      if (el.tagName === "H2") { chapter = { title: normKey(el.textContent), key: `ed:${date}:${normKey(el.textContent)}` }; pi = 0; }
+      const about = { surface: "edition", date, key: el.tagName === "H2" ? chapter.key : `${chapter.key}:${normKey(el.textContent)}`, title: normKey(el.textContent) };
+      el.appendChild(noteBtn(about));
+      el.after(noteSlot(about.key));
+      return;
+    }
+    if (!(el.classList.contains("ed-p") || el.classList.contains("ed-l"))) return;
+    pi++;
+    const about = { surface: "edition", date, key: `${chapter.key}:p${pi}`, title: chapter.title, quote: normKey(el.textContent).slice(0, 400) };
+    const slot = noteSlot(about.key);
+    el.after(slot);
+    el.classList.add("note-able");
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("a")) return;
+      const nx = el.nextElementSibling && el.nextElementSibling.classList.contains("note-para-btn") ? el.nextElementSibling : null;
+      root.querySelectorAll(".note-para-btn").forEach((b) => b.remove());
+      if (nx) return;   // לחיצה שנייה סוגרת
+      const b = noteBtn(about, "💬 הערה על הפסקה"); b.classList.add("note-para-btn");
+      el.after(b);
+    });
+  });
+  root.addEventListener("click", (e) => {
+    const a = e.target.closest("a.src-link");
+    if (!a) return;
+    e.preventDefault();
+    openSourceSheet(a.href, a.textContent, ctx);
   });
 }
 
@@ -372,6 +559,11 @@ export function renderBrief(container, d, { demo = false, onGotoThreads, onRefre
   d = applyValidOn(d);
   container.innerHTML = "";
   const app = container;
+  // 19/12 (שכבת התגובה): כל רינדור מתחיל רשימת-עוגנים חדשה ומושך את אינדקס ההערות ברקע.
+  noteSlots.clear();
+  notesCtx = { token, demo };
+  const briefDate = jerToday();   // תאריך הקריאה; מפתח הכרטיס אינו תלוי בו
+  loadNotesIndex(token);
   // 31/07 (מסך רחב, עוגן-מחלקה בלבד): שום כלל CSS לא נוגע ב-.brief-surface מתחת
   // ל-900px - האפשור הזה אפס-השפעה על מובייל, ומספק ל-app.css נקודת-אחיזה
   // לפריסת שני-הטורים בדסקטופ (ראה app.css).
@@ -630,14 +822,18 @@ export function renderBrief(container, d, { demo = false, onGotoThreads, onRefre
     // מצהיר graphsFile (נתיב OneDrive), הכפתור למטה מחליף אותו והשורה לא מרונדרת.
     const gfile = d.edition.graphsFile || null;
     mdInto(c, gfile ? String(d.edition.md).replace(/^▶\s*\*\*\[.*$/m, "") : d.edition.md);
+    // 19/12 (שכבת התגובה): 💬 על כל פרק ופסקה, ומקורות לחיצים. התאריך מהקובץ, לא מהשעון.
+    const edDate = ((d.edition.file || "").match(/\d{4}-\d{2}-\d{2}/) || [briefDate])[0];
+    annotateEdition(c, edDate, { token, demo, date: edDate });
     s.appendChild(c);
     if (gfile && token) {
       const gb = mk("button", "card cta-card graphs-cta");
       gb.type = "button";
       gb.appendChild(mk("span", "cta-txt", "הסיכום המלא בגרפים · שני הבריפים כתמונה אחת"));
       gb.appendChild(mk("span", "cta-arrow", "←"));
-      gb.addEventListener("click", () => openGraphsOverlay(token, gfile));
+      gb.addEventListener("click", () => openGraphsOverlay(token, gfile, edDate));
       s.appendChild(gb);
+      s.appendChild(noteSlot("graphs:" + edDate));
     }
     s.appendChild(mk("p", "hint", "מהדורת צופים · " + (d.edition.file || "")));
     edRoot.appendChild(s);
@@ -652,7 +848,9 @@ export function renderBrief(container, d, { demo = false, onGotoThreads, onRefre
       let s = sec("זרקור · התובנה של היום");
       rest.forEach((sp) => {
         const c = mk("div", "card"); c.style.borderInlineStart = "3px solid var(--acc)";
-        c.appendChild(mk("h2", null, sp.title)); c.appendChild(mk("div", "muted", sp.body)); s.appendChild(c);
+        const skey = "spot:" + normKey(sp.title);
+        const h = mk("h2", null, sp.title); h.appendChild(noteBtn({ surface: "brief", date: briefDate, key: skey, title: normKey(sp.title), quote: sp.body || "" }));
+        c.appendChild(h); c.appendChild(mk("div", "muted", sp.body)); c.appendChild(noteSlot(skey)); s.appendChild(c);
       });
       edRoot.appendChild(s);
     }
@@ -662,10 +860,24 @@ export function renderBrief(container, d, { demo = false, onGotoThreads, onRefre
   if (!WE && d.cards && d.cards.length) {
     let s = sec("פירוט · drill-down");
     d.cards.forEach((o) => {
-      const c = mk("div", "card"); c.appendChild(mk("h2", null, o.title)); c.appendChild(mk("div", "phead", o.head));
+      const c = mk("div", "card");
+      // 19/12 (שכבת התגובה): 💬 על הכרטיס. המפתח הוא הכותרת, ולכן הערה חוזרת בכל יום שהכרטיס עולה.
+      const ckey = "card:" + normKey(o.title);
+      const h = mk("h2", null, o.title); h.appendChild(noteBtn({ surface: "brief", date: briefDate, key: ckey, title: normKey(o.title), quote: o.head || "" }));
+      c.appendChild(h); c.appendChild(mk("div", "phead", o.head)); c.appendChild(noteSlot(ckey));
       if (o.facts && o.facts.length) c.appendChild(listOf(o.facts));
       if (o.numbers && o.numbers.length) c.appendChild(detail("מספרים", listOf(o.numbers)));
-      if (o.sources && o.sources.length) c.appendChild(detail("מקורות", listOf(o.sources)));
+      if (o.sources && o.sources.length) {
+        // 19/12 (חוט mq8e): כל מקור לחיץ - נפתח גיליון עם "פתח את המקור" ו"הערה על המקור".
+        const ul = mk("ul", "src-list");
+        o.sources.forEach((sx) => {
+          const li = mk("li");
+          const a = mk("a", "src-link", String(sx)); a.href = "#"; a.setAttribute("role", "button");
+          a.addEventListener("click", (e) => { e.preventDefault(); openSourceSheet(String(sx), String(sx), { token, demo, date: briefDate }); });
+          li.appendChild(a); ul.appendChild(li);
+        });
+        c.appendChild(detail("מקורות · " + o.sources.length, ul));
+      }
       if (o.next) c.appendChild(nextStepLine(o, { token, demo }));   // שלב 2 (§6.5): גלוי, לא בתוך details
       if (o.related) c.appendChild(detail("קשור", mk("div", "dtxt", o.related)));
       if (o.trigger) { const t = mk("div", "trig-line"); t.appendChild(mk("span", "tag trig", o.trigger)); c.appendChild(t); }
